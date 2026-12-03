@@ -382,7 +382,7 @@ html,body{max-width:100%;overflow-x:clip}
     <div class="nav-item" onclick="navigate('riwayat')"><span class="ic"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.5V8l3 2"/></svg></span>Riwayat</div>
   </nav>
   <div style="padding:0 14px 8px"><button class="btn btn-ol btn-sm" onclick="openGuide()" style="width:100%">📖 Cara Pakai</button></div>
-  <div class="sb-footer">MBG Dapur v2.0 &middot; build 20261026-v83</div>
+  <div class="sb-footer">MBG Dapur v2.0 &middot; build 20261203-v84</div>
 </aside>
 
 <!-- MOBILE HEADER -->
@@ -629,6 +629,10 @@ html,body{max-width:100%;overflow-x:clip}
     <label style="display:flex;align-items:center;gap:8px;padding:8px 2px;cursor:pointer;margin-bottom:4px">
       <input type="checkbox" id="item-attn" style="width:16px;height:16px;flex-shrink:0">
       <span style="font-size:13px">🚩 Tandai bahan ini <b>urgent</b> <span style="font-weight:400;color:var(--mt)">— perlu follow-up rutin, akan tampil merah di Jadwal &amp; Pesanan</span></span>
+    </label>
+    <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0 0 12px;padding:8px 10px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px">
+      <input type="checkbox" id="item-sg" style="width:16px;height:16px;flex-shrink:0">
+      <span style="font-size:13px">📦 <b>Stok gudang</b> <span style="font-weight:400;color:var(--mt)">— tidak perlu dipesan (tanpa pengingat supplier &amp; tidak ikut copy)</span></span>
     </label>
     <div id="del-item-row" style="display:none;margin-bottom:4px">
       <button class="btn" onclick="deleteItemFromModal()" style="width:100%;color:#ef4444;border:1.5px solid #ef4444;background:#fff5f5;font-weight:700">🗑 Hapus Bahan dari Jadwal</button>
@@ -1360,7 +1364,7 @@ function getReminders(kitchenId,weekKey){
   weeks.forEach(wk=>{
     const dates=getWeekDates(wk);
     const isCurrentWeek=wk===weekKey;
-    S.scheduleItems.filter(si=>si.weekKey===wk&&si.kitchenId===kitchenId).forEach(si=>{
+    S.scheduleItems.filter(si=>si.weekKey===wk&&si.kitchenId===kitchenId&&!si.stokGudang).forEach(si=>{
       const mat=getMat(si.materialId);if(!mat)return;
       const neededDate=dates[si.day];
       const kit=getKit(si.kitchenId);
@@ -1421,7 +1425,7 @@ function getSupplierReminders(){
   const td=today0();
   const res={h0:{},h1:{},custom:[]};
   S.scheduleItems.forEach(si=>{
-    if(si.isReceived)return;
+    if(si.isReceived||si.stokGudang)return;
     const m=getMat(si.materialId);if(!m)return;
     const dates=getWeekDates(si.weekKey);if(!dates||!dates[si.day])return;
     const deliv=addDays(dates[si.day],-1);
@@ -2122,7 +2126,7 @@ function renderJadwalContent(){
           <div class="oi-info">
             <div class="oi-name" style="${attnStyle(m)}">${attnPrefix(m)}${m.name}</div>
             <div class="oi-meta">
-              <span style="color:var(--tx);font-weight:500">${si.qty} ${m.unit}</span>
+              <span style="color:var(--tx);font-weight:500">${qtyHtml(si,m.unit)}</span>
               <span style="color:var(--br)">·</span>
               ${m.stockType==='rapel'?'<span class="badge bg-gn">Rapel</span>':H_DAYS[m.stockType]?`<span class="badge bg-bl">H-${H_DAYS[m.stockType]}</span>`:''}
               ${hasDiff?`<span style="color:var(--or);font-size:11px">≠ master</span>`:''}
@@ -2187,6 +2191,7 @@ function openAddItem(){
   if(_iSuppWrap){_iSuppWrap.style.display='none';document.getElementById('item-supplier').innerHTML='';}
   document.getElementById('mat-suggestions').classList.remove('open');
   document.getElementById('item-attn').checked=false;
+  document.getElementById('item-sg').checked=false;
   openModal('modal-add-item');
   setTimeout(()=>document.getElementById('item-material-search').focus(),100);
 }
@@ -2200,6 +2205,7 @@ function editItem(id){
   document.getElementById('item-qty').value=si.qty;
   document.getElementById('item-price').value=si.unitPrice!=null?si.unitPrice:'';
   document.getElementById('item-attn').checked=!!(m&&m.needsAttention);
+  document.getElementById('item-sg').checked=!!si.stokGudang;
   document.getElementById('mat-suggestions').classList.remove('open');
   onItemMaterialChange(si.unitPrice,si.supplierId||null);
   const _delRowE=document.getElementById('del-item-row');if(_delRowE)_delRowE.style.display='block';
@@ -2260,11 +2266,12 @@ function onItemMaterialChange(existingPrice,existingSupplierId){
 
 function saveItem(){
   const mid=document.getElementById('item-material').value;
-  const qty=parseFloat(document.getElementById('item-qty').value);
+  const _sgChk=document.getElementById('item-sg').checked;
+  const qty=parseFloat(document.getElementById('item-qty').value)||(_sgChk?0:NaN);
   const priceRaw=document.getElementById('item-price').value;
   const unitPrice=priceRaw!==''?parseFloat(priceRaw):null;
   if(!mid){alert('Pilih bahan baku dari daftar saran.');return;}
-  if(!qty||qty<=0){alert('Masukkan jumlah yang valid.');return;}
+  if(!_sgChk&&(!qty||qty<=0)){alert('Masukkan jumlah yang valid.');return;}
   const m=getMat(mid);
   if(editItemId){
     const _si=S.scheduleItems.find(s=>s.id===editItemId);
@@ -2295,12 +2302,13 @@ function saveItem(){
       if(si.materialId!==mid){const _mNew=getMat(mid);_changes.push(`bahan ${_m0?.name||'?'} → ${_mNew?.name||'?'}`);}
       if(si.qty!==qty)_changes.push(`jumlah ${si.qty} → ${qty}`);
       si.materialId=mid;si.qty=qty;si.unitPrice=unitPrice;si.supplierId=supplierId;
+      if(_sgChk)si.stokGudang=true;else delete si.stokGudang;
       if(_changes.length)logChange('jadwal','edit',`"${getMat(mid)?.name||'?'}" di jadwal ${DAYS[curDay]} diubah: ${_changes.join(', ')}`);
     }
   } else {
     const dup=S.scheduleItems.find(s=>s.weekKey===curWeek&&s.kitchenId===curKitchen&&s.day===curDay&&s.materialId===mid);
     if(dup){alert('Bahan ini sudah ada di jadwal hari ini.');return;}
-    S.scheduleItems.push({id:uid(),kitchenId:curKitchen,weekKey:curWeek,day:curDay,materialId:mid,qty,unitPrice,supplierId,isOrdered:false,orderedAt:null,isPaid:false,paidAt:null,isConfirmed:false,isReceived:false,notes:''});
+    S.scheduleItems.push({...(_sgChk?{stokGudang:true}:{}),id:uid(),kitchenId:curKitchen,weekKey:curWeek,day:curDay,materialId:mid,qty,unitPrice,supplierId,isOrdered:false,orderedAt:null,isPaid:false,paidAt:null,isConfirmed:false,isReceived:false,notes:''});
     logChange('jadwal','add',`"${m?.name||'?'}" ditambahkan ke jadwal ${DAYS[curDay]} (${qty} ${m?.unit||''})`);
   }
   save();closeModal('modal-add-item');renderWeeklySummary();renderDayTabs();renderJadwalContent();
@@ -2618,7 +2626,7 @@ function renderPesananByHari(items,dates){
                 <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;${nameStyle}">${attnPrefix(m)}${m.name}${si.reqNote?` <span style="font-weight:400;font-size:11px;color:#7c3aed">(${String(si.reqNote).replace(/</g,'&lt;')})</span>`:''}</div>
                 ${_spBadge}
               </span>
-              <span style="font-size:13px;font-weight:600;flex-shrink:0;${qtyStyle}">${si.qty} ${m.unit}</span>
+              <span style="font-size:13px;font-weight:600;flex-shrink:0;${qtyStyle}">${qtyHtml(si,m.unit)}</span>
               ${!recv
                 ?(ord
                   ?`<button class="sc-mini sc-pesan" onclick="toggleOrdered('${si.id}',${!ord})" title="Sudah dipesan — tap untuk batal">✓</button>`
@@ -2732,7 +2740,7 @@ function renderPesananByBahan(items,dates){
         html+=`<div class="mg-sub-row" style="${_rowBg2}">
           <div style="min-width:80px;font-size:13px;font-weight:700;color:var(--pr)">${DAYS[si.day]}<br><span style="font-size:11px;color:var(--mt);font-weight:400">${fmtShort(nd)}</span></div>
           <div style="flex:1;min-width:0">
-            <div style="font-size:14px;font-weight:600">${si.qty} ${m.unit}</div>
+            <div style="font-size:14px;font-weight:600">${qtyHtml(si,m.unit)}</div>
             ${_spBadge2}
           </div>
           <div style="display:flex;gap:5px;flex-shrink:0">
@@ -2799,7 +2807,7 @@ function renderPesananBySupplier(items,dates){
       const ddn=ALL_DAYS[delivDate.getDay()];
       const dd=String(delivDate.getDate()).padStart(2,'0');
       const mm=String(delivDate.getMonth()+1).padStart(2,'0');
-      return{label:delivHead(delivDate,getDelivReq(delivDate,getSupp(sid)?sid:'_none'),''),items:byDay[di].map(s=>{const mm2=getMat(s.materialId);return{name:mm2?.name||'?',qty:s.qty,unit:mm2?.unit||'',ord:s.isOrdered,note:s.reqNote||''};})};
+      return{label:delivHead(delivDate,getDelivReq(delivDate,getSupp(sid)?sid:'_none'),''),items:byDay[di].filter(s=>!s.stokGudang).map(s=>{const mm2=getMat(s.materialId);return{name:mm2?.name||'?',qty:s.qty,unit:mm2?.unit||'',ord:s.isOrdered,note:s.reqNote||''};})};
     })};
 
     html+=`<div class="mg" style="border-left-color:${supp?supplierBadgeStyle(supp.id).solid:'#94a3b8'}">
@@ -2825,7 +2833,7 @@ function renderPesananBySupplier(items,dates){
         const rowBg=paid?'background:#f0fdf4':recv?'background:#fef9c3':ord?'background:#fafafa':'';
         html+=`<div style="display:flex;align-items:center;padding:6px 16px;gap:6px;flex-wrap:nowrap;border-top:1px solid var(--br);${rowBg}">
           <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;${(ord?'text-decoration:line-through;color:#94a3b8':'font-weight:600')+(matNeedsAttention(m)?';color:#dc2626;font-weight:800':'')}">${attnPrefix(m)}${m.name}</span>
-          <span style="font-size:13px;font-weight:600;flex-shrink:0;${ord?'color:#94a3b8':'color:var(--tx)'}">${si.qty} ${m.unit}</span>
+          <span style="font-size:13px;font-weight:600;flex-shrink:0;${ord?'color:#94a3b8':'color:var(--tx)'}">${qtyHtml(si,m.unit)}</span>
           ${!recv
             ?(ord
               ?`<button class="sc-mini sc-pesan" onclick="toggleOrdered('${si.id}',${!ord})" title="Sudah dipesan — tap untuk batal">✓</button>`
@@ -3372,6 +3380,7 @@ function delivHead(dd,dr,kitName){
   return h;
 }
 function delivGroupsFor(sis,dd,kitName){
+  sis=sis.filter(si=>!si.stokGudang);
   const map=new Map();
   sis.forEach(si=>{const dr=effReq(si,dd);const k=(dr.time||'')+'|'+(dr.place||'');if(!map.has(k))map.set(k,{dr,items:[]});map.get(k).items.push(si);});
   return [...map.values()].map(g=>({label:delivHead(dd,g.dr,kitName),items:g.items.map(si=>{const m=getMat(si.materialId);return{name:m?.name||'?',qty:si.qty,unit:m?.unit||'',ord:si.isOrdered,note:si.reqNote||''};})}));
@@ -3421,6 +3430,7 @@ function copyMatFromRekap(matId){
     const dd=String(delivDate.getDate()).padStart(2,'0');
     const mm=String(delivDate.getMonth()+1).padStart(2,'0');
     const ddn=ALL_DAYS[delivDate.getDay()];
+    if(si.stokGudang)return;
     txt+=`Pengiriman ${ddn} ${dd}/${mm}\n• ${m.name} ${si.qty} ${m.unit}${si.isOrdered?' ✅':''}\n\n`;
   });
   copyText(txt.trim());
@@ -3583,6 +3593,7 @@ function openRekap(){
       const q=days[d]||0;
       const si=allItems.find(s=>s.materialId===matId&&s.day===d);
       const cellOrd=si?.isOrdered;
+      if(si&&si.stokGudang)return `<td style="text-align:center;padding:4px 2px"><span title="Stok gudang" style="display:inline-block;padding:2px 4px;border-radius:5px;font-size:10px;font-weight:800;background:#fee2e2;color:#b91c1c">SG</span></td>`;
       if(!q)return `<td style="text-align:center;color:#d1d5db;font-size:11px;padding:7px 3px">—</td>`;
       return `<td style="text-align:center;padding:4px 2px"><span class="rk-q" style="display:inline-block;min-width:28px;padding:3px 4px;border-radius:5px;font-size:12px;font-weight:700;${cellOrd?'background:#dcfce7;color:#166534':'background:#eff6ff;color:#1d4ed8'}">${q}</span></td>`;
     }).join('');
@@ -4037,29 +4048,67 @@ function nameSimilarity(a,b){
 }
 
 // ── Extract raw unique items from IMP using current mapping ──
+const _SG_RE=/stok\s*gudang/i;
+function qtyHtml(si,unit){
+  if(si&&si.stokGudang)return `<span style="color:#dc2626;font-weight:800">🚩 Stok gudang${si.qty>0?' ('+si.qty+' '+unit+')':''}</span>`;
+  return `${si.qty} ${unit}`;
+}
+// Menyiapkan tiap baris Excel: tandai "stok gudang" dan beri nomor pada bahan
+// kembar di hari yang sama (Wortel -> Wortel 1, Wortel 2).
+function importPrep(){
+  const revMap={};
+  IMP.headers.forEach((h,i)=>{if(IMP.mapping[h])revMap[i]=IMP.mapping[h];});
+  const col=f=>{const e=Object.entries(revMap).find(([,x])=>x===f);return e?parseInt(e[0]):-1;};
+  const cNama=col('nama'),cHari=col('hari');
+  const dayCols=Object.entries(revMap).filter(([,f])=>/^day\d$/.test(f)).map(([ci,f])=>({ci:parseInt(ci),di:parseInt(f.slice(3))}));
+  const cell=(row,i)=>String(row[i]==null?'':row[i]);
+  const info=[],groups={};
+  IMP.rows.forEach((row,i)=>{
+    const raw=cNama>=0?cell(row,cNama).trim():'';
+    info[i]={name:raw,base:raw,sg:row.some(c=>_SG_RE.test(String(c==null?'':c))),dupIdx:0,dupN:0};
+    if(!raw||/^nama( bahan)?$/i.test(raw))return;
+    const keys=[];
+    if(IMP.structure==='A'){
+      const hariRaw=cHari>=0?cell(row,cHari).trim():'';
+      const di=parseDayIdx(hariRaw);if(di<0)return;
+      const pd=parseDateFromRaw(hariRaw);
+      keys.push((pd?pd.getFullYear()+'-'+pd.getMonth()+'-'+pd.getDate():'d'+di)+'|'+raw.toLowerCase());
+    }else{
+      dayCols.forEach(({ci,di})=>{const v=cell(row,ci);if(parseFloat(v)>0||_SG_RE.test(v))keys.push('d'+di+'|'+raw.toLowerCase());});
+    }
+    keys.forEach(k=>{(groups[k]=groups[k]||[]).push(i);});
+  });
+  Object.values(groups).forEach(idxs=>{
+    if(idxs.length<2)return;
+    idxs.forEach((ri,n)=>{if(!info[ri].dupIdx){info[ri].dupIdx=n+1;info[ri].dupN=idxs.length;}});
+  });
+  info.forEach(x=>{if(x.dupIdx)x.name=x.base+' '+x.dupIdx;});
+  return info;
+}
 function extractRawItems(){
   const revMap={};
   IMP.headers.forEach((h,i)=>{if(IMP.mapping[h])revMap[i]=IMP.mapping[h];});
+  const info=importPrep();
   const rawItems=[];
-  IMP.rows.forEach(row=>{
+  IMP.rows.forEach((row,rowI)=>{
     const get=field=>{const idx=Object.entries(revMap).find(([,f])=>f===field)?.[0];return idx!=null?String(row[idx]||'').trim():''};
     const dayIdx=parseDayIdx(get('hari'));
     if(dayIdx<0)return;
-    const name=get('nama');
+    const name=info[rowI].name;
     if(!name||name.toLowerCase()==='nama bahan'||name.toLowerCase()==='nama')return;
     const unit=get('satuan'),price=parseFloat(get('harga'))||0,qty=parseFloat(get('jumlah'))||0;
     const jenisRaw=get('jenis');
-    rawItems.push({dayIdx,name,unit,price,qty,jenisRaw});
+    rawItems.push({dayIdx,name,unit,price,qty,jenisRaw,sg:info[rowI].sg,dupBase:info[rowI].dupIdx?info[rowI].base:''});
   });
   return rawItems;
 }
-
-// ── Build review items grouped by name (case-insensitive) ──
 function buildReviewItems(rawItems){
   const groups={};
   rawItems.forEach(item=>{
     const key=item.name.toLowerCase().trim();
-    if(!groups[key])groups[key]={originalNames:new Set(),unit:item.unit,prices:[],jenisRaw:item.jenisRaw,occurrences:[]};
+    if(!groups[key])groups[key]={originalNames:new Set(),unit:item.unit,prices:[],jenisRaw:item.jenisRaw,occurrences:[],sgDays:[],dupBase:''};
+    if(item.sg&&!groups[key].sgDays.includes(item.dayIdx))groups[key].sgDays.push(item.dayIdx);
+    if(item.dupBase)groups[key].dupBase=item.dupBase;
     groups[key].originalNames.add(item.name);
     if(item.price>0)groups[key].prices.push(item.price);
     groups[key].occurrences.push({day:item.dayIdx,qty:item.qty,unit:item.unit,price:item.price});
@@ -4085,11 +4134,13 @@ function buildReviewItems(rawItems){
     if(!exactMaster&&wasCapitalized)warnings.push({type:'cap',msg:`Kapital dikoreksi dari "${representativeName}"`});
     if(similar.length)warnings.push({type:'typo',msg:`Mirip dengan: ${similar.map(s=>'"'+capitalizeWords(s)+'"').join(', ')}`});
     if(masterSimilar.length)warnings.push({type:'dup',msg:`Mirip di master: ${masterSimilar.map(m=>'"'+m.name+'"').join(', ')}`});
+    if(g.sgDays.length)warnings.push({type:'sg',msg:'🚩 Stok gudang ('+g.sgDays.map(d=>DAYS[d]).join(', ')+') — kemungkinan tidak perlu dipesan'});
+    if(g.dupBase)warnings.push({type:'dupday',msg:`🔀 Ada beberapa baris "${g.dupBase}" di hari yang sama — dipisah jadi bahan sendiri`});
     const dayLabels=[...new Set(g.occurrences.map(o=>DAYS[o.day]))].join(', ');
     const totalQty=roundQty(g.occurrences.reduce((a,o)=>a+o.qty,0));
     const masterPrice=exactMaster?.price||0;
     const avgPrice=masterPrice&&newPrice?Math.round((masterPrice+newPrice)/2):newPrice||masterPrice;
-    return{key,originalNames:[...g.originalNames],corrected,type:detectedType,unit:g.unit,price:newPrice,
+    return{key,sgDays:g.sgDays,dupBase:g.dupBase,originalNames:[...g.originalNames],corrected,type:detectedType,unit:g.unit,price:newPrice,
       dayLabels,totalQty,occurrences:g.occurrences,warnings,
       existsInMaster:!!exactMaster,masterMat:exactMaster||null,masterPrice,newPrice,avgPrice,
       priceChoice:'new'};  // default: gunakan harga terbaru
@@ -4211,8 +4262,8 @@ function renderWizStep(step){
         const priceChanged=r.newPrice>0&&r.newPrice!==r.masterPrice;
         const rowBg=priceChanged?'background:#fffbeb':'';
         const excelTxt=r.newPrice>0?(priceChanged?`<span style="font-weight:700;color:#b45309">${fmtRp(r.newPrice)} ⚠️</span>`:fmtRp(r.newPrice)):'<span style="color:var(--mt)">—</span>';
-        return `<tr style="${rowBg}">
-          <td style="padding:7px 8px;font-weight:600;font-size:13px">${r.corrected}${priceChanged?' <span style="font-size:10px;font-weight:700;color:#b45309;background:#fef3c7;padding:1px 6px;border-radius:99px;white-space:nowrap">harga beda</span>':''}</td>
+        return `<tr style="${r.sgDays.length?'background:#fef2f2':rowBg}">
+          <td style="padding:7px 8px;font-weight:600;font-size:13px">${r.sgDays.length?'<span style="color:#dc2626">🚩</span> ':''}${r.corrected}${r.sgDays.length?' <span style="font-size:10px;font-weight:700;color:#dc2626;background:#fee2e2;padding:1px 6px;border-radius:99px;white-space:nowrap">stok gudang</span>':''}${r.dupBase?' <span style="font-size:10px;font-weight:700;color:#1d4ed8;background:#dbeafe;padding:1px 6px;border-radius:99px;white-space:nowrap">🔀 kembar</span>':''}${priceChanged?' <span style="font-size:10px;font-weight:700;color:#b45309;background:#fef3c7;padding:1px 6px;border-radius:99px;white-space:nowrap">harga beda</span>':''}</td>
           <td style="padding:7px 8px;font-size:12px;color:var(--mt)">${r.dayLabels}</td>
           <td style="padding:7px 8px;font-size:13px">${fmtRp(r.masterPrice)}</td>
           <td style="padding:7px 8px;font-size:13px">${excelTxt}</td>
@@ -4235,8 +4286,8 @@ function renderWizStep(step){
         const hasSimilar=r.warnings.some(w=>w.type==='typo');
         const hasDup=r.warnings.some(w=>w.type==='dup');
         const hasCap=r.warnings.some(w=>w.type==='cap')&&!hasSimilar&&!hasDup;
-        const rowBg=hasDup?'background:#fff3f0':hasSimilar?'background:#fffbeb':hasCap?'background:#f0fdf4':'';
-        const icon=hasDup?'🔴':hasSimilar?'🟡':hasCap?'✏️':'✅';
+        const rowBg=r.sgDays.length?'background:#fef2f2':hasDup?'background:#fff3f0':hasSimilar?'background:#fffbeb':hasCap?'background:#f0fdf4':'';
+        const icon=r.sgDays.length?'🚩':r.dupBase?'🔀':hasDup?'🔴':hasSimilar?'🟡':hasCap?'✏️':'✅';
         const warnText=r.warnings.map(w=>w.msg).join(' · ');
         const typeSelect=typeOpts.replace(`value="${r.type}"`,`value="${r.type}" selected`);
         return `<tr style="${rowBg}">
@@ -4268,7 +4319,11 @@ function renderWizStep(step){
       return;
     }
 
-    body.innerHTML=dayFilterHtml+`
+    const _sgList=ri.filter(r=>r.sgDays.length);
+    const _dupList=ri.filter(r=>r.dupBase);
+    const sgBanner=_sgList.length?`<div style="background:#fef2f2;border:1.5px solid #fecaca;border-radius:10px;padding:10px 12px;margin-bottom:12px"><div style="font-size:13px;font-weight:800;color:#b91c1c;margin-bottom:4px">🚩 ${_sgList.length} bahan bertuliskan "stok gudang"</div><div style="font-size:12px;color:#7f1d1d;line-height:1.5">${_sgList.map(r=>`<b>${r.corrected}</b> (${r.sgDays.map(d=>DAYS[d]).join(', ')})`).join(', ')}</div><div style="font-size:11px;color:#991b1b;margin-top:4px">Tetap diimport dengan tanda 🚩 merah &amp; tidak ikut pengingat supplier / pesan WhatsApp / hasil copy. Kalau ternyata perlu dipesan, ✏️ Edit bahan di Jadwal lalu hapus centang "Stok gudang".</div></div>`:'';
+    const dupBanner=_dupList.length?`<div style="background:#eff6ff;border:1.5px solid #bfdbfe;border-radius:10px;padding:10px 12px;margin-bottom:12px"><div style="font-size:13px;font-weight:800;color:#1d4ed8;margin-bottom:4px">🔀 Bahan kembar di hari yang sama dipisah</div><div style="font-size:12px;color:#1e3a8a;line-height:1.5">${[...new Set(_dupList.map(r=>r.dupBase))].map(b=>`<b>${b}</b> → ${_dupList.filter(r=>r.dupBase===b).map(r=>r.corrected).join(', ')}`).join(' &nbsp;·&nbsp; ')}</div><div style="font-size:11px;color:#1e40af;margin-top:4px">Nama hasil pemisahan bisa diganti di kolom nama (mis. "Wortel Besar").</div></div>`:'';
+    body.innerHTML=dayFilterHtml+sgBanner+dupBanner+`
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px">
         <div>
           <div style="font-size:14px;font-weight:800">${ri.length} bahan unik · ${existingItems.length} sudah di master · ${newItemsRi.length} baru</div>
@@ -4341,6 +4396,7 @@ function renderWizStep(step){
 
     let itemHtml=newItems.map(si=>{
       const m=getMat(si.materialId)||newMats.find(nm=>nm.id===si.materialId);
+      if(si.stokGudang)return `<div class="import-review-item" style="color:#b91c1c"><span class="badge bg-bl">${DAYS[si.day]}</span> 🚩 <b>${m?m.name:'?'}</b> — stok gudang${si.qty>0?' ('+si.qty+' '+(m?m.unit:'')+')':''}</div>`;
       return `<div class="import-review-item"><span class="badge bg-bl">${DAYS[si.day]}</span> <b>${m?m.name:'?'}</b> — ${si.qty} ${m?m.unit:''} × ${fmtRp(si.unitPrice||0)}</div>`;
     }).join('');
 
@@ -4751,22 +4807,26 @@ function processImport(){
     return m;
   }
 
+  const _info=importPrep();
   if(IMP.structure==='A'){
-    IMP.rows.forEach(row=>{
+    IMP.rows.forEach((row,rowI)=>{
       const get=field=>{const idx=Object.entries(revMap).find(([,f])=>f===field)?.[0];return idx!=null?String(row[idx]||'').trim():''};
       const hariRaw=get('hari');
       const dayIdx=parseDayIdx(hariRaw);
       if(dayIdx<0){skipItems.push(row);return;}
       if(IMP.dayFilter&&!IMP.dayFilter.includes(dayIdx)){skipItems.push(row);return;}
-      const name=get('nama');
+      const name=_info[rowI].name;
       if(!name||name.toLowerCase()==='nama bahan'||name.toLowerCase()==='nama'){skipItems.push(row);return;}
-      const type=get('jenis'),unit=get('satuan'),price=parseFloat(get('harga'))||0,qty=parseFloat(get('jumlah'))||0;
+      const sg=_info[rowI].sg;
+      const type=get('jenis'),unit=get('satuan'),price=parseFloat(get('harga'))||0;
+      let qty=parseFloat(get('jumlah'))||0;
+      if(!qty&&sg){const mq=String(get('jumlah')).match(/\d+(?:[.,]\d+)?/);qty=mq?parseFloat(mq[0].replace(',','.')):0;}
       // Use date-derived weekKey if available, else fall back to manually selected week
       const parsedDate=parseDateFromRaw(hariRaw);
       const itemWeekKey=parsedDate?getWeekKey(parsedDate):weekKey;
       const _fp=resolveName(name).finalPrice;const price2=_fp!==undefined?_fp:price;
       const m=findOrCreateMat(name,type,unit,price2);
-      newItems.push({id:uid(),kitchenId:kitId,weekKey:itemWeekKey,day:dayIdx,materialId:m.id,qty,unitPrice:price2||null,isOrdered:false,orderedAt:null,isPaid:false,paidAt:null});
+      newItems.push({id:uid(),kitchenId:kitId,weekKey:itemWeekKey,day:dayIdx,materialId:m.id,qty,unitPrice:price2||null,isOrdered:false,orderedAt:null,isPaid:false,paidAt:null,...(sg?{stokGudang:true}:{})});
     });
   } else {
     // Structure B: days as columns
@@ -4776,8 +4836,8 @@ function processImport(){
     const hargaIdx=parseInt(Object.entries(revMap).find(([,f])=>f==='harga')?.[0]??-1);
     const dayIdxMap=Object.entries(revMap).filter(([,f])=>f.startsWith('day')).map(([ci,f])=>({ci:parseInt(ci),di:parseInt(f.replace('day',''))}));
 
-    IMP.rows.forEach(row=>{
-      const name=namaIdx>=0?String(row[namaIdx]||'').trim():'';if(!name){skipItems.push(row);return;}
+    IMP.rows.forEach((row,rowI)=>{
+      const name=_info[rowI].name;if(!name){skipItems.push(row);return;}
       const type=jenisIdx>=0?String(row[jenisIdx]||'').trim():'';
       const unit=satuanIdx>=0?String(row[satuanIdx]||'').trim():'';
       const price=hargaIdx>=0?parseFloat(row[hargaIdx])||0:0;
@@ -4785,8 +4845,11 @@ function processImport(){
       const m=findOrCreateMat(name,type,unit,price2);
       dayIdxMap.forEach(({ci,di})=>{
         if(IMP.dayFilter&&!IMP.dayFilter.includes(di))return;
-        const qty=parseFloat(row[ci])||0;if(qty<=0)return;
-        newItems.push({id:uid(),kitchenId:kitId,weekKey,day:di,materialId:m.id,qty,unitPrice:price2||null,isOrdered:false,orderedAt:null,isPaid:false,paidAt:null});
+        const cv=String(row[ci]==null?'':row[ci]);const sgc=_SG_RE.test(cv);
+        let qty=parseFloat(cv)||0;
+        if(!qty&&sgc){const mq=cv.match(/\d+(?:[.,]\d+)?/);qty=mq?parseFloat(mq[0].replace(',','.')):0;}
+        if(qty<=0&&!sgc)return;
+        newItems.push({id:uid(),kitchenId:kitId,weekKey,day:di,materialId:m.id,qty,unitPrice:price2||null,isOrdered:false,orderedAt:null,isPaid:false,paidAt:null,...(sgc?{stokGudang:true}:{})});
       });
     });
   }
